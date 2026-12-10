@@ -58,7 +58,9 @@
   .legend i { width:12px; height:12px; border-radius:3px; display:inline-block; }
 
   /* bottom drawer */
-  #drawer { background:var(--surface-1); border-top:1px solid var(--line); }
+  #drawer { background:var(--surface-1); border-top:1px solid var(--line); min-width:0; max-width:100vw; overflow:hidden; }
+  body > * { min-width:0; max-width:100vw; }
+  .seg { flex-wrap:wrap; max-width:100%; }
   .drawer-head { display:flex; align-items:center; gap:8px; padding:6px 12px; }
   .drawer-head .tabs { display:inline-flex; gap:4px; }
   .drawer-body { height:300px; padding:6px 14px 12px; overflow:auto; transition:height .18s ease, padding .18s ease; }
@@ -81,6 +83,23 @@
   dialog#settings h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 16px 0 4px; }
   .dlg-head { display:flex; justify-content:space-between; align-items:center; }
   @media (max-width: 900px) { .patterns { grid-template-columns:1fr; } }
+  #probe { position:absolute; left:10px; right:10px; bottom:10px; z-index:900; background:var(--surface-1); border:1px solid var(--line);
+           border-radius:12px; padding:10px 12px; box-shadow:0 6px 24px rgba(0,0,0,.25); display:none; font-size:13px; }
+  #probe b { font-size:16px; }
+  #probe .actions { display:flex; gap:8px; margin-top:8px; }
+  @media (max-width: 640px) {
+    header { gap:6px; padding:6px 8px; }
+    header h1 { display:none; }
+    header { flex-wrap:nowrap; align-items:flex-start; }
+    .timebar { flex:1 1 0; min-width:0; flex-wrap:wrap; row-gap:6px; }
+    #slider { order:10; flex-basis:100%; }
+    #tlabel { order:11; flex:1; min-width:0; text-align:left; font-size:11.5px; }
+    #now { order:12; }
+    .drawer-body { height:220px; padding:4px 8px 8px; }
+    .chart text { font-size:10px; }
+    dialog#settings { width:100%; max-width:none; height:100%; max-height:none; border-radius:0; margin:0; padding:12px 14px; }
+    .seg button { padding:5px 8px; }
+  }
 </style></head>
 <body class="viz-root">
 <header>
@@ -90,7 +109,7 @@
     <button class="btn icon" id="play" aria-label="Play" title="Play / pause (space)">▶</button>
     <select class="btn" id="range" aria-label="Time range" title="Window the slider and playback cover">
       <option value="day">Day</option><option value="week" selected>Week</option>
-      <option value="month">Month</option><option value="all">All</option>
+      <option value="month">Month</option><option value="year">Year</option><option value="all">All</option>
     </select>
     <select class="btn" id="speed" aria-label="Playback speed" title="Playback speed">
       <option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option>
@@ -103,6 +122,7 @@
 </header>
 <main>
   <div id="map"></div>
+  <div id="probe" role="status"></div>
 </main>
 <section id="drawer">
   <div class="drawer-head">
@@ -115,16 +135,15 @@
   <div class="drawer-body">
     <div id="tab-timeline"><svg class="chart" id="timeline" height="250" role="img" aria-label="Hourly PM2.5 timeline"></svg></div>
     <div id="tab-patterns" hidden>
-      <p class="summary" id="summary"></p>
-      <div class="patterns">
-        <div><div class="chart-title">When is it worst? <span class="muted small">mean PM2.5 by weekday × hour (IST)</span></div>
-          <svg class="chart" id="heat" height="215" role="img" aria-label="Weekday by hour heatmap"></svg>
-          <div class="small muted" id="heatKey"></div></div>
-        <div><div class="chart-title">Daily cycle <span class="muted small">median with middle-50% band (IST)</span></div>
-          <svg class="chart" id="diurnal" height="215" role="img" aria-label="Daily cycle chart"></svg>
-          <button class="btn small" id="tableToggle">Show as table</button>
-          <div id="tableWrap" hidden></div></div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:2px 0 8px">
+      <div class="seg" role="group" aria-label="Cycle" id="cycles">
+        <button data-cycle="day" aria-pressed="true">Daily</button><button data-cycle="week" aria-pressed="false">Weekly</button>
+        <button data-cycle="month" aria-pressed="false">Monthly</button><button data-cycle="year" aria-pressed="false">Yearly</button>
       </div>
+      <div class="seg" role="group" aria-label="Source" id="cycleSrc"></div>
+      </div>
+      <svg class="chart" id="cycle" height="230" role="img" aria-label="Cycle heatmap"></svg>
+      <div class="small muted" id="cycleKey"></div>
     </div>
   </div>
 </section>
@@ -204,13 +223,15 @@ const ids = DATA.identities.map(id => ({...id, recs: id.records.map(r => ({...r,
 const station = ids.find(i => i.kind === 'stationary');
 const stationByHour = new Map((station ? station.recs : []).map(r => [r.t, r]));
 const allT = ids.flatMap(i => i.recs.map(r => r.t));
+if (HISTORY) for (const st of HISTORY.stations) { if (st.h && st.h.length) allT.push(st.h[0] * HOUR); if (st.d && st.d.length) allT.push(st.d[0] * 864e5); }
 const nowHour = Math.floor(Date.now() / HOUR) * HOUR;  // a platform build may carry no data of its own
-const t0 = allT.length ? Math.floor(Math.min(...allT) / HOUR) * HOUR : nowHour, t1 = allT.length ? Math.floor(Math.max(...allT) / HOUR) * HOUR : nowHour;
+let tMin = Infinity, tMax = -Infinity; for (const t of allT) { if (t < tMin) tMin = t; if (t > tMax) tMax = t; }
+const t0 = allT.length ? Math.floor(tMin / HOUR) * HOUR : nowHour, t1 = allT.length ? Math.max(Math.floor(tMax / HOUR) * HOUR, ...(station && station.recs.length ? [station.recs[station.recs.length - 1].t] : [])) : nowHour;
 const hours = []; for (let t = t0; t <= t1; t += HOUR) hours.push(t);
 const PROFILES = [...new Set(ids.filter(i => i.kind === 'portable').map(i => i.profile))];
 let profile = PROFILES.includes('public') ? 'public' : (PROFILES[0] || 'public'), cur = hours.length - 1, playing = null;
-const SPAN = {day: 24, week: 24 * 7, month: 24 * 30, all: Infinity};        // window length, hours
-const STEP = {day: 1, week: 2, month: 6, all: 24};                          // hours per frame at Normal speed
+const SPAN = {day: 24, week: 24 * 7, month: 24 * 30, year: 24 * 365, all: Infinity};        // window length, hours
+const STEP = {day: 1, week: 2, month: 6, year: 24, all: 48};                          // hours per frame at Normal speed
 let winLo = 0, winHi = hours.length - 1;
 function setWindow() {
   const r = document.getElementById('range').value; winHi = hours.length - 1;
@@ -309,7 +330,7 @@ function renderIds() {
 function jumpTo(id) {
   const last = id.recs[id.recs.length - 1]; stop();
   cur = Math.max(0, Math.min(hours.length - 1, Math.round((Math.floor(last.t / HOUR) * HOUR - t0) / HOUR)));
-  if (cur < winLo) { document.getElementById('range').value = 'all'; setWindow(); computePatterns(); drawSummary(); }
+  if (cur < winLo) { document.getElementById('range').value = 'all'; setWindow(); }
   map.fitBounds(L.latLngBounds(id.recs.map(r => [r.lat, r.lon])).pad(0.6), {maxZoom: 12}); renderAll();
 }
 
@@ -351,7 +372,7 @@ function drawOthers(snap, live) {
 const histGroup = L.layerGroup(); let histWanted = true; const histMarkers = [];
 if (HISTORY && HISTORY.stations.length) {
   for (const st of HISTORY.stations) {
-    const idx = new Map(st.h.map((h, i) => [h, st.v[i]]));
+    const idx = {get: h => histValue(st, h)};
     const m = L.circleMarker([st.lat, st.lon], {...DOT, fillOpacity: 0, opacity: 0});
     m.on('mousemove', e => { const v = idx.get(Math.round(hours[cur] / HOUR)); showTip(e.originalEvent,
       [v != null ? `${v} µg/m³` : 'No reading this hour', `${st.n}${st.c ? ', ' + st.c : ''}`, `${st.p} · via OpenAQ`, fmt(hours[cur])]); })
@@ -384,6 +405,11 @@ function applySmoothing() {
   [R_KM, POWER, K_NEAR, BLUR_PX] = SPACE[document.getElementById('smoothSpace').value];
   TIME_WIN = +document.getElementById('smoothTime').value;
 }
+function histValue(st, hourKey) {
+  if (!st._idx) { st._idx = new Map((st.h || []).map((x, i) => [x, st.v[i]])); st._didx = new Map((st.d || []).map((x, i) => [x, st.dv[i]])); }
+  const v = st._idx.get(hourKey); if (v != null) return v;
+  return st._didx.get(Math.floor(hourKey * HOUR / 864e5));
+}
 function smoothed(lookup, hourKey) {  // Gaussian average of a station over neighbouring hours
   if (!TIME_WIN) return lookup(hourKey);
   const sigma = TIME_WIN / 2; let ws = 0, wv = 0;
@@ -406,8 +432,8 @@ function currentPoints() {
   const atNow = cur === hours.length - 1, out = [];
   if (atNow) { for (const p of liveStations) if (otherLayers[p.prov] && otherLayers[p.prov]._wanted !== false) out.push(p); }
   else if (HISTORY && histWanted) { const h = Math.round(hours[cur] / HOUR);
-    for (const st of HISTORY.stations) { if (!st._idx) st._idx = new Map(st.h.map((x, i) => [x, st.v[i]]));
-      const v = smoothed(k => st._idx.get(k), h);
+    for (const st of HISTORY.stations) {
+      const v = (st.h && st.h.length) ? smoothed(k => histValue(st, k), h) : histValue(st, h);
       if (v != null) out.push({lat: st.lat, lon: st.lon, v: Math.round(v * 10) / 10, name: `${st.n}${st.c ? ', ' + st.c : ''}`, src: `${st.p} via OpenAQ${TIME_WIN ? `, ${TIME_WIN} h smoothed` : ''}`}); } }
   if (station && enabled.get(station.publisher) !== false) { const r0 = station.recs[station.recs.length - 1];
     const v = smoothed(k => { const r = stationByHour.get(k * HOUR); return r ? r.pm25 : null; }, Math.round(hours[cur] / HOUR));
@@ -476,12 +502,26 @@ map.on('mousemove', e => {
     `nearest: ${r.nearest.name} (${r.nearest.v} µg/m³), ${r.dNear.toFixed(0)} km · click to go there`]);
 });
 map.on('mouseout', hideTip);
-map.on('click', e => {
-  const r = estimate(e.latlng.lat, e.latlng.lng); if (!r) return;
-  const p = r.nearest; map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 11), {duration: 0.8});
+const TOUCH = matchMedia('(hover: none)').matches;
+function flyToStation(p) {
+  map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 11), {duration: 0.8});
   map.once('moveend', () => { const div = document.createElement('div'); const b = document.createElement('b'); b.textContent = `${p.v} µg/m³`;
     div.append(b, document.createElement('br'), `${p.name}`, document.createElement('br'), `${p.src} · ${band(p.v)[2]} · measured`);
     L.popup({closeButton: true}).setLatLng([p.lat, p.lon]).setContent(div).openOn(map); });
+}
+const probe = document.getElementById('probe');
+map.on('click', e => {
+  const r = estimate(e.latlng.lat, e.latlng.lng);
+  if (!TOUCH) { if (r) flyToStation(r.nearest); return; }
+  if (!r) { probe.style.display = 'none'; return; }
+  probe.replaceChildren();
+  const b = document.createElement('b'); b.textContent = `≈ ${r.est.toFixed(0)} µg/m³`;
+  const l1 = document.createElement('div'); l1.textContent = `rough 90% range ${r.lo.toFixed(0)}–${r.hi.toFixed(0)} · ${band(r.est)[2]} · from ${r.n} station${r.n > 1 ? 's' : ''}`;
+  const l2 = document.createElement('div'); l2.className = 'small muted'; l2.textContent = `nearest: ${r.nearest.name} (${r.nearest.v} µg/m³), ${r.dNear.toFixed(0)} km`;
+  const act = document.createElement('div'); act.className = 'actions';
+  const go = document.createElement('button'); go.className = 'btn'; go.textContent = 'Go to nearest station'; go.onclick = () => { probe.style.display = 'none'; flyToStation(r.nearest); };
+  const x = document.createElement('button'); x.className = 'btn'; x.textContent = 'Close'; x.onclick = () => { probe.style.display = 'none'; };
+  act.append(go, x); probe.append(b, l1, l2, act); probe.style.display = 'block';
 });
 for (const id of ['smoothSpace', 'smoothTime']) document.getElementById(id).onchange = () => { applySmoothing(); renderMap(); };
 (function layerToggles() {
@@ -539,6 +579,14 @@ function drawTimeline() {
     if ((days >= 5 || (b - a) >= (w1 - w0) * 0.25) && xb - xa >= 74 && xa > lastLabelEnd + 8) {
       svgT.appendChild(el('text', {x: (xa + xb) / 2, y: m.t + 14, 'text-anchor': 'middle'}, days >= 1 ? `no data · ${Math.round(days)} d` : `no data · ${Math.round(days * 24)} h`)); lastLabelEnd = xb; }
   }
+  // reference: the nearest third-party station's hourly series (OpenAQ history), faint and dashed-free
+  if (REF) {
+    let ref = '', pv = null;
+    for (const r of REF.recs) { if (r.t < w0 || r.t > w1) continue; const pnt = `${x(r.t).toFixed(1)},${y(Math.min(r.pm25, ymax)).toFixed(1)}`;
+      ref += (pv !== null && r.t - pv <= 3 * HOUR) ? ` L${pnt}` : ` M${pnt}`; pv = r.t; }
+    if (ref) { svgT.appendChild(el('path', {d: ref, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.25, opacity: .55}));
+      svgT.appendChild(el('text', {x: W - m.r - 4, y: m.t + 28, 'text-anchor': 'end', fill: 'var(--accent)'}, `reference: ${REF.name} (${REF.km.toFixed(0)} km, via OpenAQ)`)); }
+  }
   // trip markers along the bottom
   for (const id of ids.filter(i => i.kind === 'portable' && i.profile === profile)) for (const r of id.recs.filter(r => r.t >= w0 && r.t <= w1))
     svgT.appendChild(el('rect', {x: x(r.t) - 1, y: H - m.b - 6, width: 2, height: 6, fill: tripColour.get(id.publisher)}));
@@ -558,89 +606,104 @@ function drawTimeline() {
   svgT.appendChild(hit);
 }
 
-/* ---------- patterns ---------- */
-function quantile(a, q) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const p = (s.length - 1) * q, lo = Math.floor(p); return s[lo] + (s[Math.ceil(p)] - s[lo]) * (p - lo); }
-let pat = null;
-function computePatterns() {
-  const cells = Array.from({length: 7}, () => Array.from({length: 24}, () => []));
-  const byHour = Array.from({length: 24}, () => []);
-  for (const r of station ? station.recs : []) { if (r.pm25 == null || r.t < hours[winLo] || r.t > hours[winHi]) continue; const d = istDate(r.t); const h = d.getUTCHours(), w = (d.getUTCDay() + 6) % 7;
-    cells[w][h].push(r.pm25); byHour[h].push(r.pm25); }
-  pat = {cells, byHour, med: byHour.map(a => quantile(a, .5)), q1: byHour.map(a => quantile(a, .25)), q3: byHour.map(a => quantile(a, .75))};
+/* ---------- patterns: one heatmap per cycle ---------- */
+let cycle = 'day', cycleSrc = 'own';
+// nearest third-party station with hourly history, used as a reference series
+const REF = (() => {
+  if (!HISTORY || !HISTORY.stations.length || !station || !station.recs.length) return null;
+  const s0 = station.recs[station.recs.length - 1]; let best = null;
+  for (const st of HISTORY.stations) { const d = km(s0.lat, s0.lon, st.lat, st.lon); if (d > 100) continue;
+    const score = (st.h ? st.h.length : 0) * 2 + (st.d ? st.d.length : 0) * 24 - d * 50;
+    if (!best || score > best[2]) best = [d, st, score]; }
+  if (!best) return null;
+  const st = best[1], recs = (st.h && st.h.length) ? st.h.map((h, i) => ({t: h * HOUR, pm25: st.v[i]})) : [];
+  if (st.d) { const covered = new Set(recs.map(r => Math.floor(r.t / 864e5)));
+    st.d.forEach((d, i) => { if (!covered.has(d)) recs.push({t: d * 864e5 + 6.5 * HOUR, pm25: st.dv[i], daily: true}); }); }
+  recs.sort((a, b) => a.t - b.t);
+  return {name: st.n, km: best[0], recs};
+})();
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function istParts(t) { const d = istDate(t); return {y: d.getUTCFullYear(), m: d.getUTCMonth(), day: d.getUTCDate(), h: d.getUTCHours(), w: (d.getUTCDay() + 6) % 7}; }
+function dayKey(t) { const p = istParts(t); return `${p.y}-${pad(p.m + 1)}-${pad(p.day)}`; }
+function stationRecsIn(all) {
+  const src = cycleSrc === 'ref' && REF ? REF.recs : (station ? station.recs : []);
+  return src.filter(r => r.pm25 != null && (all || (r.t >= hours[winLo] && r.t <= hours[winHi])));
 }
-function drawSummary() {
-  const s = document.getElementById('summary'); const med = pat.med; if (!med.some(v => v != null)) { s.textContent = 'No fixed-sensor data in this range.'; return; }
-  const order = med.map((v, h) => [v, h]).filter(p => p[0] != null).sort((a, b) => b[0] - a[0]);
-  const worst = order.slice(0, 3).map(p => p[1]).sort((a, b) => a - b), best = order[order.length - 1];
-  const n = pat.byHour.reduce((a, b) => a + b.length, 0);
-  const rangeName = {day: 'the last day', week: 'the last week', month: 'the last month', all: 'all data'}[document.getElementById('range').value];
-  s.textContent = `Over ${rangeName} (${n} hours with data), PM2.5 is typically worst around ${worst.map(h => pad(h) + ':00').join(', ')} IST ` +
-    `(median ${Math.round(order[0][0])} µg/m³) and best around ${pad(best[1])}:00 (median ${Math.round(best[0])}).`;
-}
-const svgH = document.getElementById('heat');
-function drawHeat() {
-  const W = svgH.clientWidth || 500, H = 215, m = {l: 34, r: 6, t: 4, b: 22}, gap = 2;
-  svgH.setAttribute('viewBox', `0 0 ${W} ${H}`); svgH.replaceChildren();
-  const cw = (W - m.l - m.r) / 24, ch = (H - m.t - m.b) / 7;
-  const means = pat.cells.flat().filter(a => a.length).map(a => a.reduce((x, y) => x + y, 0) / a.length);
-  const lo = means.length ? Math.min(...means) : 0, hi = means.length ? Math.max(...means) : 1;
-  for (let w = 0; w < 7; w++) {
-    svgH.appendChild(el('text', {x: m.l - 6, y: m.t + w * ch + ch / 2 + 4, 'text-anchor': 'end'}, DOW[w]));
-    for (let h = 0; h < 24; h++) {
-      const a = pat.cells[w][h], mean = a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
-      const c = el('rect', {x: m.l + h * cw + gap / 2, y: m.t + w * ch + gap / 2, width: cw - gap, height: ch - gap, rx: 3, fill: mean == null ? colour(null) : seq(mean, lo, hi), tabindex: 0});
-      c.addEventListener('mousemove', ev => showTip(ev, mean == null ? ['No data', `${DOW[w]} ${pad(h)}:00–${pad((h+1)%24)}:00 IST`] :
-        [`${mean.toFixed(1)} µg/m³`, `${DOW[w]} ${pad(h)}:00–${pad((h+1)%24)}:00 IST · ${band(mean)[2]}`, `mean of ${a.length} hours`]));
-      c.addEventListener('mouseleave', hideTip); svgH.appendChild(c);
-    }
+function buildCycle() {
+  // returns {rows: [label], cols: [label], cells: Map("r|c" -> [values]), title, colStep}
+  const cells = new Map(), push = (r, c, v) => { const k = r + '|' + c; (cells.get(k) || cells.set(k, []).get(k)).push(v); };
+  if (cycle === 'day') {           // rows: days in the range, cols: hour of day
+    const recs = stationRecsIn(false), rows = [...new Set(recs.map(r => dayKey(r.t)))];
+    for (const r of recs) push(dayKey(r.t), istParts(r.t).h, r.pm25);
+    return {rows, cols: [...Array(24).keys()].map(h => pad(h)), cells, colKeys: [...Array(24).keys()], title: 'hour of day (IST) × day', colStep: 3};
   }
-  for (let h = 0; h < 24; h += 3) svgH.appendChild(el('text', {x: m.l + h * cw + cw / 2, y: H - 6, 'text-anchor': 'middle'}, pad(h)));
-  // scale key: the ramp spans this data's own range, so say what the ends mean
-  const key = document.getElementById('heatKey'); key.replaceChildren();
+  if (cycle === 'week') {          // rows: weeks (Monday start), cols: weekday — daily means
+    const recs = stationRecsIn(false), rowOf = t => { const p = istParts(t); return dayKey(t - p.w * 24 * HOUR); };
+    const rows = [...new Set(recs.map(r => rowOf(r.t)))];
+    for (const r of recs) push(rowOf(r.t), istParts(r.t).w, r.pm25);
+    return {rows: rows.map(x => 'wk of ' + x.slice(5)), rowKeys: rows, cols: DOW, cells, colKeys: [0,1,2,3,4,5,6], title: 'weekday × week', colStep: 1};
+  }
+  if (cycle === 'month') {         // rows: months, cols: day of month (all data)
+    const recs = stationRecsIn(true), rowOf = t => { const p = istParts(t); return `${p.y}-${pad(p.m + 1)}`; };
+    const rows = [...new Set(recs.map(r => rowOf(r.t)))];
+    for (const r of recs) push(rowOf(r.t), istParts(r.t).day, r.pm25);
+    return {rows: rows.map(x => `${MON[+x.slice(5) - 1]} ${x.slice(0, 4)}`), rowKeys: rows, cols: [...Array(31).keys()].map(d => String(d + 1)),
+            cells, colKeys: [...Array(31).keys()].map(d => d + 1), title: 'day of month × month', colStep: 5};
+  }
+  // year: calendar — cols: weeks, rows: weekday (all data)
+  const recs = stationRecsIn(true); if (!recs.length) return {rows: DOW, cols: [], cells, colKeys: [], title: 'calendar', colStep: 4};
+  const first = recs[0].t - istParts(recs[0].t).w * 24 * HOUR, colOf = t => Math.floor((t - first) / (7 * 24 * HOUR));
+  const ncol = colOf(recs[recs.length - 1].t) + 1;
+  for (const r of recs) push(istParts(r.t).w, colOf(r.t), r.pm25);
+  const cols = [...Array(ncol).keys()].map(c => { const p = istParts(first + c * 7 * 24 * HOUR); return p.day <= 7 ? MON[p.m] : ''; });
+  return {rows: DOW, rowKeys: [0,1,2,3,4,5,6], cols, cells, colKeys: [...Array(ncol).keys()], title: 'calendar: weekday × week', colStep: 1, calendar: first};
+}
+const svgC = document.getElementById('cycle');
+function drawCycle() {
+  const c = buildCycle(), rowKeys = c.rowKeys || c.rows;
+  const W = svgC.clientWidth || 900, m = {l: c.calendar ? 34 : 70, r: 8, t: 16, b: 4};
+  const cw = c.cols.length ? (W - m.l - m.r) / c.cols.length : 0;
+  const ch = Math.max(5, Math.min(22, 200 / Math.max(1, c.rows.length)));
+  const H = m.t + ch * c.rows.length + m.b + 2;
+  svgC.setAttribute('height', H); svgC.setAttribute('viewBox', `0 0 ${W} ${H}`); svgC.replaceChildren();
+  const means = []; for (const v of c.cells.values()) means.push(v.reduce((a, b) => a + b, 0) / v.length);
+  const key = document.getElementById('cycleKey'); key.replaceChildren();
+  if (!means.length) { svgC.appendChild(el('text', {x: m.l, y: m.t + 14}, 'No data for this source and range. Try Monthly/Yearly, the Range selector, or the other source.')); return; }
+  const lo = Math.min(...means), hi = Math.max(...means), gap = cw > 8 ? 2 : 1;
+  c.cols.forEach((label, i) => { if (label && (c.calendar || i % c.colStep === 0)) svgC.appendChild(el('text', {x: m.l + i * cw + cw / 2, y: 11, 'text-anchor': 'middle'}, label)); });
+  const labelEvery = Math.ceil(11 / ch);
+  rowKeys.forEach((rk, ri) => {
+    if (ri % labelEvery === 0) svgC.appendChild(el('text', {x: m.l - 6, y: m.t + ri * ch + ch / 2 + 4, 'text-anchor': 'end'}, c.rows[ri]));
+    c.colKeys.forEach((ck, ci) => {
+      const v = c.cells.get(rk + '|' + ck); if (!v) return;
+      const mean = v.reduce((a, b) => a + b, 0) / v.length;
+      const rect = el('rect', {x: m.l + ci * cw + gap / 2, y: m.t + ri * ch + gap / 2, width: Math.max(1, cw - gap), height: Math.max(1, ch - gap), rx: Math.min(3, ch / 4), fill: seq(mean, lo, hi)});
+      const what = cycle === 'day' ? `${c.rows[ri]} ${c.cols[ci]}:00 IST` : cycle === 'week' ? `${DOW[ck]}, ${c.rows[ri]}` : cycle === 'month' ? `${ck} ${c.rows[ri]}`
+        : dayKey(c.calendar + (ck * 7 + rk) * 24 * HOUR);
+      rect.addEventListener('mousemove', ev => showTip(ev, [`${mean.toFixed(1)} µg/m³`, `${what} · ${band(mean)[2]}`, `mean of ${v.length} hour${v.length > 1 ? 's' : ''}`]));
+      rect.addEventListener('mouseleave', hideTip); svgC.appendChild(rect);
+    });
+  });
   const bar = document.createElement('span'); bar.style.cssText = 'display:inline-block;width:160px;height:10px;border-radius:3px;vertical-align:middle;margin:0 6px;background:linear-gradient(90deg,' +
     [0, .25, .5, .75, 1].map(f => seq(lo + f * (hi - lo), lo, hi)).join(',') + ')';
-  key.append(`${lo.toFixed(0)}`, bar, `${hi.toFixed(0)} µg/m³ (stretched to this data's range; hover a cell for its NAQI band)`);
+  key.append(`${c.title} · ${lo.toFixed(0)}`, bar, `${hi.toFixed(0)} µg/m³ (colour stretched to this view; hover for the official band)` +
+    (cycle === 'day' || cycle === 'week' ? ' · rows follow the Range selector' : ' · all data'));
 }
-const svgD = document.getElementById('diurnal');
-function drawDiurnal() {
-  const W = svgD.clientWidth || 400, H = 215, m = {l: 34, r: 10, t: 8, b: 22};
-  svgD.setAttribute('viewBox', `0 0 ${W} ${H}`); svgD.replaceChildren();
-  const ymax = Math.max(10, ...pat.q3.filter(v => v != null)) * 1.25;
-  const x = h => m.l + h / 23 * (W - m.l - m.r), y = v => H - m.b - v / ymax * (H - m.t - m.b);
-  const step = ymax > 120 ? 30 : ymax > 40 ? 10 : 5;
-  for (let v = step; v < ymax; v += step) { svgD.appendChild(el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)'}));
-    svgD.appendChild(el('text', {x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end'}, v)); }
-  const hs = [...Array(24).keys()].filter(h => pat.med[h] != null);
-  if (hs.length) {
-    const band_ = hs.map(h => `${x(h)},${y(pat.q3[h])}`).join(' ') + ' ' + [...hs].reverse().map(h => `${x(h)},${y(pat.q1[h])}`).join(' ');
-    svgD.appendChild(el('polygon', {points: band_, fill: 'var(--accent)', opacity: .16}));
-    svgD.appendChild(el('polyline', {points: hs.map(h => `${x(h)},${y(pat.med[h])}`).join(' '), fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round'}));
-  }
-  for (let h = 0; h < 24; h += 3) svgD.appendChild(el('text', {x: x(h), y: H - 6, 'text-anchor': 'middle'}, pad(h)));
-  const cross = el('line', {y1: m.t, y2: H - m.b, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden'});
-  const dot = el('circle', {r: 4.5, fill: 'var(--accent)', stroke: 'var(--surface-1)', 'stroke-width': 2, visibility: 'hidden'});
-  svgD.append(cross, dot);
-  const hit = el('rect', {x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent'});
-  hit.addEventListener('pointermove', ev => { const b = svgD.getBoundingClientRect(); const h = Math.max(0, Math.min(23, Math.round(((ev.clientX - b.left) / b.width * W - m.l) / (W - m.l - m.r) * 23)));
-    if (pat.med[h] == null) return; cross.setAttribute('x1', x(h)); cross.setAttribute('x2', x(h)); cross.setAttribute('visibility', 'visible');
-    dot.setAttribute('cx', x(h)); dot.setAttribute('cy', y(pat.med[h])); dot.setAttribute('visibility', 'visible');
-    showTip(ev, [`${pat.med[h].toFixed(1)} µg/m³ median`, `${pad(h)}:00–${pad((h+1)%24)}:00 IST`, `middle 50%: ${pat.q1[h].toFixed(0)}–${pat.q3[h].toFixed(0)} · ${pat.byHour[h].length} hours`]); });
-  hit.addEventListener('pointerleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
-  svgD.appendChild(hit);
-}
-document.getElementById('tableToggle').onclick = () => {
-  const w = document.getElementById('tableWrap'); w.hidden = !w.hidden; document.getElementById('tableToggle').textContent = w.hidden ? 'Show as table' : 'Hide table';
-  w.replaceChildren();
-  if (!w.hidden) { const t = document.createElement('table'); t.className = 'data';
-    const hr = t.insertRow(); ['Hour (IST)', 'Median', 'P25', 'P75', 'Hours'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); });
-    for (let h = 0; h < 24; h++) { const r = t.insertRow(); [`${pad(h)}:00`, pat.med[h]?.toFixed(1) ?? '–', pat.q1[h]?.toFixed(1) ?? '–', pat.q3[h]?.toFixed(1) ?? '–', pat.byHour[h].length].forEach(v => { r.insertCell().textContent = v; }); }
-    w.appendChild(t); }
-};
+(function sourceButtons() {
+  const box = document.getElementById('cycleSrc');
+  const opts = [['own', 'Fixed sensor']].concat(REF ? [['ref', `Official, ${REF.km.toFixed(0)} km away`]] : []);
+  if (opts.length < 2) { box.hidden = true; return; }
+  for (const [v, label] of opts) { const b = document.createElement('button'); b.textContent = label; b.setAttribute('aria-pressed', v === cycleSrc);
+    if (v === 'ref') b.title = REF.name;
+    b.onclick = () => { box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); cycleSrc = v; drawCycle(); }; box.appendChild(b); }
+})();
+document.querySelectorAll('[data-cycle]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-cycle]').forEach(x => x.setAttribute('aria-pressed', x === b)); cycle = b.dataset.cycle; drawCycle(); });
 
 /* ---------- controls ---------- */
 const slider = document.getElementById('slider'); slider.max = hours.length - 1;
 slider.oninput = () => { stop(); cur = +slider.value; renderAll(); };
-document.getElementById('range').onchange = () => { setWindow(); computePatterns(); drawSummary(); renderAll(); redrawCharts(); };
+document.getElementById('range').onchange = () => { setWindow(); renderAll(); redrawCharts(); };
 function stop() { if (playing) { clearInterval(playing); playing = null; document.getElementById('play').textContent = '▶'; } }
 function play() {
   if (playing) return stop();
@@ -670,7 +733,7 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   for (const t of ['timeline', 'patterns']) document.getElementById('tab-' + t).hidden = b.dataset.tab !== t;
   if (document.getElementById('drawer').classList.contains('collapsed')) document.getElementById('toggleDrawer').click(); else redrawCharts(); });
 
-function redrawCharts() { if (!document.getElementById('tab-timeline').hidden) drawTimeline(); else if (!document.getElementById('tab-patterns').hidden) { drawHeat(); drawDiurnal(); } }
+function redrawCharts() { if (!document.getElementById('tab-timeline').hidden) drawTimeline(); else if (!document.getElementById('tab-patterns').hidden) drawCycle(); }
 function renderAll() { renderMap(); if (!document.getElementById('tab-timeline').hidden) drawTimeline(); }
 new ResizeObserver(() => redrawCharts()).observe(document.getElementById('drawer'));
 new ResizeObserver(() => { map.invalidateSize(); drawSurface(); }).observe(document.getElementById('map'));
@@ -685,9 +748,10 @@ new ResizeObserver(() => { map.invalidateSize(); drawSurface(); }).observe(docum
 })();
 document.getElementById('openSettings').onclick = () => document.getElementById('settings').showModal();
 document.getElementById('closeSettings').onclick = () => document.getElementById('settings').close();
-setWindow(); computePatterns();
-renderIds(); drawSummary(); renderAll();
+setWindow();
+renderIds(); renderAll();
 if (location.hash === '#patterns') document.querySelector('[data-tab="patterns"]').click();
+if (location.hash === '#patterns-ref') { document.querySelector('[data-tab="patterns"]').click(); const b = document.querySelectorAll('#cycleSrc button')[1]; if (b) b.click(); }
 { const m = location.hash.match(/^#ago=(\d+)$/); if (m) { cur = Math.max(winLo, hours.length - 1 - +m[1]); renderAll(); } }
 if (location.hash === '#settings') document.getElementById('settings').showModal();
 if (station && station.recs.length) map.setView([station.recs[0].lat, station.recs[0].lon], 7);

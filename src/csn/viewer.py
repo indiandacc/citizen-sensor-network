@@ -74,14 +74,27 @@ def build(root: Path, out: Path, others: Path | None = None, history: Path | Non
         h = json.loads(Path(history).read_text("utf-8"))
         def hour(iso):
             return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() // 3600)
+        def ist_day(date_str):  # 'YYYY-MM-DD' (local IST date) -> days since epoch in IST
+            return int(datetime.fromisoformat(date_str + "T00:00:00+05:30").timestamp() // 86400 + (5.5 / 24) // 1)
+
+        def ok(val):
+            return val is not None and 0 <= float(val) < 2000
+
+        raw = h.get("stations", [])
+        raw = list(raw.values()) if isinstance(raw, dict) else raw   # multi-year format is keyed by sensor id
         stations = []
-        for st in h.get("stations", []):
-            if st.get("lat") is None or st.get("lon") is None or not st.get("series"):
+        for st in raw:
+            if st.get("lat") is None or st.get("lon") is None:
                 continue
-            pts = sorted((hour(t), round(float(val), 1)) for t, val in st["series"] if t and val is not None and 0 <= float(val) < 2000)
-            if pts:
-                stations.append({"n": st.get("name") or "", "c": st.get("locality") or "", "p": st.get("provider") or "",
-                                 "lat": st["lat"], "lon": st["lon"], "h": [p[0] for p in pts], "v": [p[1] for p in pts]})
+            hourly = st.get("series") or st.get("hourly") or []
+            pts = sorted((hour(t), round(float(val), 1)) for t, val in hourly if t and ok(val))
+            days = sorted((int(datetime.fromisoformat(d + "T12:00:00+05:30").timestamp() // 86400), round(float(val), 1))
+                          for d, val in st.get("daily", []) if d and ok(val))
+            if not pts and not days:
+                continue
+            stations.append({"n": st.get("name") or "", "c": st.get("locality") or "", "p": st.get("provider") or "",
+                             "lat": st["lat"], "lon": st["lon"], "h": [p[0] for p in pts], "v": [p[1] for p in pts],
+                             "d": [x[0] for x in days], "dv": [x[1] for x in days]})
         hist = json.dumps({"source": h.get("source"), "since": h.get("since"), "stations": stations},
                           separators=(",", ":")).replace("</", "<\\/")
     Path(out).write_text(PAGE.replace("__DATA__", payload).replace("__OTHERS__", other).replace("__HISTORY__", hist),
