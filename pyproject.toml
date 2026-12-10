@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "citizen-sensor-network"
+version = "0.0.1"
+description = "Privacy-preserving release of citizen air-quality readings"
+requires-python = ">=3.10"
+license = "AGPL-3.0-only"
+dependencies = ["cryptography>=48"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+csn = ["viewer_page.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

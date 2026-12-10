@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+# Never commit raw readings, secrets or keys.
+*.db
+*.sqlite
+.env
+*.key
+secrets/
+out/

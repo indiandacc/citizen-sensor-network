@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "csn-record/1",
+  "title": "Citizen Sensor Network record",
+  "description": "One averaged reading for one grid cell over one time bucket. lat/lon must be the centre of the grid cell given by grid_km (see csn.release.snap_to_grid); time must be aligned to bucket_minutes. Unknown fields are not allowed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "time",
+    "bucket_minutes",
+    "lat",
+    "lon",
+    "grid_km",
+    "n"
+  ],
+  "properties": {
+    "kind": {
+      "description": "\"stationary\" (fixed sensor) or \"portable\" (moving sensor)",
+      "type": "string",
+      "enum": [
+        "stationary",
+        "portable"
+      ]
+    },
+    "time": {
+      "description": "start of the time bucket, UTC, YYYY-MM-DDTHH:MM:00Z, aligned to bucket_minutes",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00Z$"
+    },
+    "bucket_minutes": {
+      "description": "length of the averaging bucket; must divide 1440",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440
+    },
+    "lat": {
+      "description": "latitude of the grid-cell centre (never the sensor's real position)",
+      "type": "number",
+      "minimum": -90,
+      "maximum": 90
+    },
+    "lon": {
+      "description": "longitude of the grid-cell centre",
+      "type": "number",
+      "minimum": -180,
+      "maximum": 180
+    },
+    "grid_km": {
+      "description": "grid-cell size in km; at least 1",
+      "type": "number",
+      "minimum": 1.0,
+      "maximum": 100
+    },
+    "n": {
+      "description": "number of raw readings averaged into this record",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000
+    },
+    "trip": {
+      "description": "portable only: per-trip ID, an HMAC under the contributor's secret",
+      "type": "string",
+      "pattern": "^[0-9a-z_-]{1,64}$"
+    },
+    "sensor": {
+      "description": "stationary only: the contributor's own short name for the sensor, not a device model or place",
+      "type": "string",
+      "pattern": "^[0-9a-z_-]{1,64}$"
+    },
+    "pm1": {
+      "description": "PM1, µg/m³",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2000
+    },
+    "pm25": {
+      "description": "PM2.5, µg/m³",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2000
+    },
+    "pm10": {
+      "description": "PM10, µg/m³",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3000
+    },
+    "temperature": {
+      "description": "°C",
+      "type": "number",
+      "minimum": -60,
+      "maximum": 70
+    },
+    "humidity": {
+      "description": "% relative humidity",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "pressure": {
+      "description": "hPa",
+      "type": "number",
+      "minimum": 300,
+      "maximum": 1100
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "portable"
+        }
+      },
+      "required": [
+        "trip"
+      ],
+      "not": {
+        "required": [
+          "sensor"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "stationary"
+        }
+      },
+      "required": [
+        "sensor"
+      ],
+      "not": {
+        "required": [
+          "trip"
+        ]
+      }
+    }
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "pm1"
+      ]
+    },
+    {
+      "required": [
+        "pm25"
+      ]
+    },
+    {
+      "required": [
+        "pm10"
+      ]
+    },
+    {
+      "required": [
+        "temperature"
+      ]
+    },
+    {
+      "required": [
+        "humidity"
+      ]
+    },
+    {
+      "required": [
+        "pressure"
+      ]
+    }
+  ]
+}
