@@ -132,12 +132,20 @@
   <div class="dlg-head"><b>Settings</b><button class="btn icon" id="closeSettings" aria-label="Close">✕</button></div>
   <h3>PM2.5 · India NAQI bands (µg/m³)</h3>
   <div class="legend" id="legend"></div>
-  <p class="note">The coloured surface is an estimate between stations (inverse-distance weighting within 60 km). It fades
-    where no station is near; hover anywhere for the estimate and a rough 90% range, click to jump to the nearest station.</p>
+  <p class="note">The coloured surface is an estimate between stations (inverse-distance weighting). It fades where no station
+    is near; hover anywhere for the estimate and a rough 90% range, click to jump to the nearest station. Time smoothing averages
+    each station over neighbouring hours (Gaussian window) so single-hour spikes don't flicker.</p>
   <div class="settings-grid">
     <div>
       <h3>Map layers</h3>
       <div id="layerToggles"></div>
+      <h3>Smoothing</h3>
+      <label class="row">Over space
+        <select class="btn" id="smoothSpace" style="margin-left:auto">
+          <option value="low">Low</option><option value="med" selected>Medium</option><option value="high">High</option></select></label>
+      <label class="row">Over time
+        <select class="btn" id="smoothTime" style="margin-left:auto">
+          <option value="0">Off</option><option value="3" selected>3 h window</option><option value="6">6 h window</option></select></label>
       <h3>Our network <span class="muted small">(signed)</span></h3>
       <div id="ids"></div>
       <div id="fails"></div>
@@ -368,7 +376,21 @@ function renderHistory(atNow) {
 }
 
 /* ---------- interpolated surface ---------- */
-const R_KM = 60, POWER = 2, K_NEAR = 8, CELL_PX = 6;
+let R_KM = 80, POWER = 1.5, K_NEAR = 10, BLUR_PX = 3;
+const CELL_PX = 6;
+const SPACE = {low: [60, 2.0, 8, 0], med: [80, 1.5, 10, 3], high: [110, 1.0, 14, 6]};
+let TIME_WIN = 3;   // hours; 0 = off
+function applySmoothing() {
+  [R_KM, POWER, K_NEAR, BLUR_PX] = SPACE[document.getElementById('smoothSpace').value];
+  TIME_WIN = +document.getElementById('smoothTime').value;
+}
+function smoothed(lookup, hourKey) {  // Gaussian average of a station over neighbouring hours
+  if (!TIME_WIN) return lookup(hourKey);
+  const sigma = TIME_WIN / 2; let ws = 0, wv = 0;
+  for (let k = -TIME_WIN; k <= TIME_WIN; k++) { const v = lookup(hourKey + k); if (v == null) continue;
+    const w = Math.exp(-(k * k) / (2 * sigma * sigma)); ws += w; wv += w * v; }
+  return ws ? wv / ws : null;
+}
 const STOPS = [[0, [85,168,79]], [30, [163,200,83]], [60, [255,248,51]], [90, [242,156,51]], [120, [233,63,51]], [250, [175,45,36]]];
 function rampRGB(v) {
   if (v <= STOPS[0][0]) return STOPS[0][1];
@@ -384,9 +406,12 @@ function currentPoints() {
   const atNow = cur === hours.length - 1, out = [];
   if (atNow) { for (const p of liveStations) if (otherLayers[p.prov] && otherLayers[p.prov]._wanted !== false) out.push(p); }
   else if (HISTORY && histWanted) { const h = Math.round(hours[cur] / HOUR);
-    for (const st of HISTORY.stations) { const i = st.h.indexOf(h); if (i >= 0) out.push({lat: st.lat, lon: st.lon, v: st.v[i], name: `${st.n}${st.c ? ', ' + st.c : ''}`, src: `${st.p} via OpenAQ`}); } }
-  if (station && enabled.get(station.publisher) !== false) { const r = stationByHour.get(hours[cur]);
-    if (r && r.pm25 != null) out.push({lat: r.lat, lon: r.lon, v: r.pm25, name: station.label, src: 'Citizen Sensor Network (5 km cell)'}); }
+    for (const st of HISTORY.stations) { if (!st._idx) st._idx = new Map(st.h.map((x, i) => [x, st.v[i]]));
+      const v = smoothed(k => st._idx.get(k), h);
+      if (v != null) out.push({lat: st.lat, lon: st.lon, v: Math.round(v * 10) / 10, name: `${st.n}${st.c ? ', ' + st.c : ''}`, src: `${st.p} via OpenAQ${TIME_WIN ? `, ${TIME_WIN} h smoothed` : ''}`}); } }
+  if (station && enabled.get(station.publisher) !== false) { const r0 = station.recs[station.recs.length - 1];
+    const v = smoothed(k => { const r = stationByHour.get(k * HOUR); return r ? r.pm25 : null; }, Math.round(hours[cur] / HOUR));
+    if (v != null && r0) out.push({lat: r0.lat, lon: r0.lon, v: Math.round(v * 10) / 10, name: station.label, src: 'Citizen Sensor Network (5 km cell)'}); }
   return out;
 }
 function indexPoints() {
@@ -410,15 +435,21 @@ function estimate(lat, lon) {
   return {est, lo: Math.max(0, est - 1.64 * sigma), hi: est + 1.64 * sigma, conf: Math.pow(Math.max(0, 1 - dNear / R_KM), 0.7), nearest: use[0][1], dNear, n: use.length};
 }
 const surfacePane = map.createPane('surface'); surfacePane.style.zIndex = 350; surfacePane.classList.add('surface-pane');
-const surfCanvas = document.createElement('canvas'); surfacePane.appendChild(surfCanvas);
+const surfA = document.createElement('canvas'), surfB = document.createElement('canvas');
+for (const c of [surfA, surfB]) { c.style.position = 'absolute'; c.style.transition = 'opacity .35s ease'; surfacePane.appendChild(c); }
+let front = surfA; surfB.style.opacity = 0;
+let surfCanvas = surfA;  // the canvas currently being drawn
 const small = document.createElement('canvas');
+let lastSurfaceHour = null;
 function drawSurface() {
   indexPoints();
+  const fade = lastSurfaceHour !== null && lastSurfaceHour !== cur; lastSurfaceHour = cur;
+  surfCanvas = fade ? (front === surfA ? surfB : surfA) : front;
   const size = map.getSize(); surfCanvas.width = size.x; surfCanvas.height = size.y;
   surfCanvas.style.width = size.x + 'px'; surfCanvas.style.height = size.y + 'px';
   L.DomUtil.setPosition(surfCanvas, map.containerPointToLayerPoint([0, 0]));
   const ctx = surfCanvas.getContext('2d'); ctx.clearRect(0, 0, size.x, size.y);
-  if (!surfaceWanted || !pts.length) return;
+  if (!surfaceWanted || !pts.length) { if (fade) { const old = front; front = surfCanvas; front.style.opacity = 1; old.style.opacity = 0; } return; }
   const w = Math.ceil(size.x / CELL_PX), h = Math.ceil(size.y / CELL_PX);
   small.width = w; small.height = h; const sctx = small.getContext('2d'), img = sctx.createImageData(w, h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -429,16 +460,19 @@ function drawSurface() {
   }
   sctx.putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (BLUR_PX) ctx.filter = `blur(${BLUR_PX}px)`;
   ctx.drawImage(small, 0, 0, w * CELL_PX, h * CELL_PX);
+  ctx.filter = 'none';
+  if (fade) { const old = front; front = surfCanvas; front.style.opacity = 1; old.style.opacity = 0; }
 }
-map.on('zoomstart', () => { surfCanvas.style.visibility = 'hidden'; });
-map.on('moveend zoomend resize', () => { surfCanvas.style.visibility = 'visible'; drawSurface(); });
+map.on('zoomstart', () => { surfacePane.style.visibility = 'hidden'; });
+map.on('moveend zoomend resize', () => { surfacePane.style.visibility = 'visible'; drawSurface(); });
 map.on('mousemove', e => {
   if (!surfaceWanted || !pts.length) return;
   const r = estimate(e.latlng.lat, e.latlng.lng);
   if (!r) { hideTip(); return; }
   showTip(e.originalEvent, [`≈ ${r.est.toFixed(0)} µg/m³`, `rough 90% range ${r.lo.toFixed(0)}–${r.hi.toFixed(0)} · ${band(r.est)[2]}`,
-    `estimated from ${r.n} station${r.n > 1 ? 's' : ''} within ${R_KM} km`,
+    `estimated from ${r.n} station${r.n > 1 ? 's' : ''} within ${R_KM} km${TIME_WIN && cur !== hours.length - 1 ? `, ${TIME_WIN} h time smoothing` : ''}`,
     `nearest: ${r.nearest.name} (${r.nearest.v} µg/m³), ${r.dNear.toFixed(0)} km · click to go there`]);
 });
 map.on('mouseout', hideTip);
@@ -449,6 +483,7 @@ map.on('click', e => {
     div.append(b, document.createElement('br'), `${p.name}`, document.createElement('br'), `${p.src} · ${band(p.v)[2]} · measured`);
     L.popup({closeButton: true}).setLatLng([p.lat, p.lon]).setContent(div).openOn(map); });
 });
+for (const id of ['smoothSpace', 'smoothTime']) document.getElementById(id).onchange = () => { applySmoothing(); renderMap(); };
 (function layerToggles() {
   const box = document.getElementById('layerToggles');
   for (const [label, get, set] of [['Smooth surface (estimate)', () => surfaceWanted, v => { surfaceWanted = v; }],
