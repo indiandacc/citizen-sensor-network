@@ -5,9 +5,11 @@ or company can take them down, and without revealing where contributors live
 or travel.
 
 Why we're building it, and in what spirit: [VISION.md](VISION.md).
+What we do to protect contributors, and what you should do too: [PRIVACY.md](PRIVACY.md).
+How to set up your own publisher: [PUBLISHING.md](PUBLISHING.md).
 
-**Status:** early. Only the private release filter exists. Nothing is published
-yet, and only the maintainer's own sensors will feed it at first. Onboarding
+**Status:** early. The release filter, the record schema, signed daily bundles
+and a verifying map viewer exist. One fixed sensor publishes hourly. Onboarding
 other contributors waits until quality control has a design that doesn't cost
 contributor privacy.
 
