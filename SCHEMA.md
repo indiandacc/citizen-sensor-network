@@ -63,7 +63,9 @@ For each publisher and day, two files in that publisher's folder:
 
 Canonical JSON means sorted keys, no spaces, UTF-8, `\n` line endings. Records
 are sorted by (`time`, `trip`/`sensor`, `lat`, `lon`). Days are append-only: a
-published day is never rewritten.
+past day is never rewritten. The newest day may be replaced while it is still
+the current UTC day (hourly updates); nothing links to it until the next day
+exists, so the chain is unaffected.
 
 ## 3. Manifest (`csn-bundle/1`)
 

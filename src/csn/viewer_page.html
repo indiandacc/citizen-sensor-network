@@ -190,7 +190,8 @@ const ids = DATA.identities.map(id => ({...id, recs: id.records.map(r => ({...r,
 const station = ids.find(i => i.kind === 'stationary');
 const stationByHour = new Map((station ? station.recs : []).map(r => [r.t, r]));
 const allT = ids.flatMap(i => i.recs.map(r => r.t));
-const t0 = Math.floor(Math.min(...allT) / HOUR) * HOUR, t1 = Math.floor(Math.max(...allT) / HOUR) * HOUR;
+const nowHour = Math.floor(Date.now() / HOUR) * HOUR;  // a platform build may carry no data of its own
+const t0 = allT.length ? Math.floor(Math.min(...allT) / HOUR) * HOUR : nowHour, t1 = allT.length ? Math.floor(Math.max(...allT) / HOUR) * HOUR : nowHour;
 const hours = []; for (let t = t0; t <= t1; t += HOUR) hours.push(t);
 const PROFILES = [...new Set(ids.filter(i => i.kind === 'portable').map(i => i.profile))];
 let profile = PROFILES.includes('public') ? 'public' : (PROFILES[0] || 'public'), cur = hours.length - 1, playing = null;
