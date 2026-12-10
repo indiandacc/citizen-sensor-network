@@ -40,11 +40,10 @@
   #slider { flex:1; accent-color:var(--accent); }
   #tlabel { font-variant-numeric:tabular-nums; min-width:178px; text-align:right; }
 
-  main { position:relative; display:grid; grid-template-columns:auto 1fr; min-height:0; }
-  aside { width:320px; overflow:auto; background:var(--surface-1); border-right:1px solid var(--line); padding:14px 16px; transition:width .18s ease, padding .18s ease; }
-  aside.collapsed { width:0; padding:0; overflow:hidden; border-right:0; }
-  aside h2 { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--text-secondary); margin:16px 0 6px; font-weight:600; }
-  aside h2:first-child { margin-top:0; }
+  main { position:relative; display:grid; grid-template-columns:1fr; min-height:0; }
+  .surface-pane { pointer-events:none; }
+  .settings-grid { display:grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; }
+  @media (max-width: 760px) { .settings-grid { grid-template-columns: 1fr; } }
   .row { display:flex; gap:9px; align-items:flex-start; padding:7px 0; border-bottom:1px solid var(--line); cursor:pointer; }
   .row input { margin-top:3px; }
   .key { width:12px; height:12px; border-radius:3px; margin-top:3px; flex:none; border:1.5px solid; }
@@ -81,11 +80,10 @@
   dialog#settings::backdrop { background: rgba(0,0,0,.45); }
   dialog#settings h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 16px 0 4px; }
   .dlg-head { display:flex; justify-content:space-between; align-items:center; }
-  @media (max-width: 900px) { .patterns { grid-template-columns:1fr; } aside { width:280px; } }
+  @media (max-width: 900px) { .patterns { grid-template-columns:1fr; } }
 </style></head>
 <body class="viz-root">
 <header>
-  <button class="btn icon" id="togglePanel" title="Show or hide the side panel" aria-label="Toggle side panel">☰</button>
   <h1>Citizen Sensor Network</h1>
   <div class="seg" role="group" aria-label="Privacy profile" id="profiles"></div>
   <div class="timebar">
@@ -104,17 +102,6 @@
   <button class="btn icon" id="openSettings" title="About, data rules and contributor schema" aria-label="Settings">⚙</button>
 </header>
 <main>
-  <aside id="panel">
-    <h2>PM2.5 · India NAQI bands (µg/m³)</h2>
-    <div class="legend" id="legend"></div>
-    <h2>Our network <span class="muted small">(signed)</span></h2>
-    <div id="ids"></div>
-    <div id="fails"></div>
-    <h2>Other networks <span class="muted small">(third-party)</span></h2>
-    <div id="others" class="small muted">loading…</div>
-    <div id="historyBox"></div>
-    <p class="note">Grid cells, never exact positions · every record signature-checked · ⚙ for details.</p>
-  </aside>
   <div id="map"></div>
 </main>
 <section id="drawer">
@@ -124,7 +111,6 @@
       <button class="btn" data-tab="timeline" aria-pressed="true">Timeline</button>
       <button class="btn" data-tab="patterns" aria-pressed="false">Patterns</button>
     </div>
-    <span class="small muted" id="drawerNote">Fixed sensor, hourly PM2.5 · drag on the chart to scrub</span>
   </div>
   <div class="drawer-body">
     <div id="tab-timeline"><svg class="chart" id="timeline" height="250" role="img" aria-label="Hourly PM2.5 timeline"></svg></div>
@@ -143,7 +129,25 @@
   </div>
 </section>
 <dialog id="settings">
-  <div class="dlg-head"><b>About this map</b><button class="btn icon" id="closeSettings" aria-label="Close">✕</button></div>
+  <div class="dlg-head"><b>Settings</b><button class="btn icon" id="closeSettings" aria-label="Close">✕</button></div>
+  <h3>PM2.5 · India NAQI bands (µg/m³)</h3>
+  <div class="legend" id="legend"></div>
+  <p class="note">The coloured surface is an estimate between stations (inverse-distance weighting within 60 km). It fades
+    where no station is near; hover anywhere for the estimate and a rough 90% range, click to jump to the nearest station.</p>
+  <div class="settings-grid">
+    <div>
+      <h3>Map layers</h3>
+      <div id="layerToggles"></div>
+      <h3>Our network <span class="muted small">(signed)</span></h3>
+      <div id="ids"></div>
+      <div id="fails"></div>
+    </div>
+    <div>
+      <h3>Other networks <span class="muted small">(third-party)</span></h3>
+      <div id="others" class="small muted">loading…</div>
+      <div id="historyBox"></div>
+    </div>
+  </div>
   <h3>Privacy rules</h3>
   <p class="note">Our squares are grid cells (2 km for trips, 5 km for the fixed sensor), never exact positions. Trips are at least
     4 days old, stays of an hour or more are removed with a 2 km margin, and each trip is a separate, unlinkable identity.
@@ -237,12 +241,12 @@ const TRIP_EDGE = ['#257de0','#f47230','#00b894','#6a4ce2','#ee7fac','#008a17','
 const tripColour = new Map(); ids.filter(i => i.kind === 'portable').forEach((id, k) => tripColour.set(id.publisher, TRIP_EDGE[k % TRIP_EDGE.length]));
 
 if (station && station.recs.length) {
-  stationRect = L.rectangle(cellBounds(station.recs[station.recs.length - 1]), {color: dark ? '#efefef' : '#191919', weight: 2, fillOpacity: .7})
+  stationRect = L.rectangle(cellBounds(station.recs[station.recs.length - 1]), {color: dark ? '#efefef' : '#191919', weight: 2, fillOpacity: .7, bubblingMouseEvents: false})
     .addTo(map).on('mousemove', e => { const r = stationByHour.get(hours[cur]); showTip(e.originalEvent,
       r ? [`${r.pm25} µg/m³`, `${station.label} · ${band(r.pm25)[2]}`, fmt(r.t) + ` · mean of ${r.n} readings`] : ['No data', station.label, fmt(hours[cur])]); })
     .on('mouseout', hideTip);
   const c0 = station.recs[station.recs.length - 1];
-  stationDot = L.circleMarker([c0.lat, c0.lon], {radius: 8, weight: 3, color: dark ? '#efefef' : '#191919', fillOpacity: 1})
+  stationDot = L.circleMarker([c0.lat, c0.lon], {radius: 8, weight: 3, color: dark ? '#efefef' : '#191919', fillOpacity: 1, bubblingMouseEvents: false})
     .addTo(map).on('mousemove', e => stationRect.fire('mousemove', e)).on('mouseout', hideTip);
 }
 
@@ -260,14 +264,15 @@ function renderMap() {
     for (const r of id.recs) {
       if (r.pm25 == null || r.t > t || r.t <= dayStart) continue;
       const age = (t - r.t) / (24 * HOUR);
-      L.rectangle(cellBounds(r), {pane: 'trips', color: tripColour.get(id.publisher), weight: 1.5, fillColor: colour(r.pm25), fillOpacity: .85 - .55 * age, opacity: 1 - .5 * age})
+      L.rectangle(cellBounds(r), {pane: 'trips', color: tripColour.get(id.publisher), weight: 1.5, fillColor: colour(r.pm25), fillOpacity: .85 - .55 * age, opacity: 1 - .5 * age, bubblingMouseEvents: false})
         .on('mousemove', e => showTip(e.originalEvent, [`${r.pm25} µg/m³`, `${id.label} · ${band(r.pm25)[2]}`, `${fmt(r.t)} · ${r.bucket_minutes}-min mean of ${r.n}`]))
         .on('mouseout', hideTip).addTo(tripGroup);
     }
   }
   const atNow = cur === hours.length - 1;
-  Object.values(otherLayers).forEach(g => { if (atNow && g._wanted !== false) g.addTo(map); else map.removeLayer(g); });
+  Object.values(otherLayers).forEach(g => { if (atNow && dotsWanted && g._wanted !== false) g.addTo(map); else map.removeLayer(g); });
   renderHistory(atNow);
+  drawSurface();
   document.getElementById('tlabel').textContent = fmt(t);
   document.getElementById('slider').value = cur;
 }
@@ -303,6 +308,8 @@ function jumpTo(id) {
 /* ---------- other networks ---------- */
 const PROVIDER = {cpcb: 'CPCB (official)', airview: 'Google AirView+', airnet: 'Airnet (CSTEP)', aurassure: 'Aurassure'};
 const otherLayers = {};
+let liveStations = [];   // [{lat, lon, v, name, src}] from the live snapshot
+const DOT = {radius: 3, weight: 1, color: dark ? '#191919' : '#ffffff', fillColor: dark ? '#cfcfcf' : '#555', fillOpacity: .9, bubblingMouseEvents: false};
 function drawOthers(snap, live) {
   Object.values(otherLayers).forEach(g => map.removeLayer(g));
   for (const k in otherLayers) delete otherLayers[k];
@@ -310,11 +317,13 @@ function drawOthers(snap, live) {
     if (st.lat == null || st.lon == null) continue;
     const pm = (st.pollutants || {}).pm25;
     const g = otherLayers[st.provider] = otherLayers[st.provider] || L.layerGroup();
-    L.circleMarker([st.lat, st.lon], {radius: 4.5, weight: 1, color: dark ? '#191919' : '#ffffff', fillColor: colour(pm), fillOpacity: .95})
+    L.circleMarker([st.lat, st.lon], DOT)
       .on('mousemove', e => showTip(e.originalEvent, [pm != null ? `${pm} µg/m³` : 'No PM2.5', `${st.name}${st.city ? ', ' + st.city : ''}`,
         `${PROVIDER[st.provider] || st.provider}${st.aqi != null ? ` · AQI ${st.aqi}` : ''}`, `${st.ts || ''} · third-party`]))
       .on('mouseout', hideTip).addTo(g);
   }
+  liveStations = (snap.stations || []).filter(st => st.lat != null && st.lon != null && (st.pollutants || {}).pm25 != null)
+    .map(st => ({lat: st.lat, lon: st.lon, v: st.pollutants.pm25, name: `${st.name}${st.city ? ', ' + st.city : ''}`, src: PROVIDER[st.provider] || st.provider, prov: st.provider}));
   const box = document.getElementById('others'); box.replaceChildren();
   const head = document.createElement('div'); head.className = 'small muted';
   head.textContent = `${live ? 'Live' : 'Snapshot'} · ${snap.generated_at || ''} · shown at “Now” only`; box.appendChild(head);
@@ -335,7 +344,7 @@ const histGroup = L.layerGroup(); let histWanted = true; const histMarkers = [];
 if (HISTORY && HISTORY.stations.length) {
   for (const st of HISTORY.stations) {
     const idx = new Map(st.h.map((h, i) => [h, st.v[i]]));
-    const m = L.circleMarker([st.lat, st.lon], {radius: 4.5, weight: 1, color: dark ? '#191919' : '#ffffff', fillOpacity: 0, opacity: 0});
+    const m = L.circleMarker([st.lat, st.lon], {...DOT, fillOpacity: 0, opacity: 0});
     m.on('mousemove', e => { const v = idx.get(Math.round(hours[cur] / HOUR)); showTip(e.originalEvent,
       [v != null ? `${v} µg/m³` : 'No reading this hour', `${st.n}${st.c ? ', ' + st.c : ''}`, `${st.p} · via OpenAQ`, fmt(hours[cur])]); })
      .on('mouseout', hideTip).addTo(histGroup);
@@ -351,12 +360,105 @@ if (HISTORY && HISTORY.stations.length) {
 }
 function renderHistory(atNow) {
   if (!histMarkers.length) return;
-  if (atNow || !histWanted) { map.removeLayer(histGroup); return; }
+  if (atNow || !histWanted || !dotsWanted) { map.removeLayer(histGroup); return; }
   histGroup.addTo(map);
   const h = Math.round(hours[cur] / HOUR);
   for (const [m, idx] of histMarkers) { const v = idx.get(h);
-    m.setStyle(v == null ? {fillOpacity: 0, opacity: 0} : {fillColor: colour(v), fillOpacity: .9, opacity: 1}); }
+    m.setStyle(v == null ? {fillOpacity: 0, opacity: 0} : {fillOpacity: .9, opacity: 1}); }
 }
+
+/* ---------- interpolated surface ---------- */
+const R_KM = 60, POWER = 2, K_NEAR = 8, CELL_PX = 6;
+const STOPS = [[0, [85,168,79]], [30, [163,200,83]], [60, [255,248,51]], [90, [242,156,51]], [120, [233,63,51]], [250, [175,45,36]]];
+function rampRGB(v) {
+  if (v <= STOPS[0][0]) return STOPS[0][1];
+  for (let i = 1; i < STOPS.length; i++) if (v <= STOPS[i][0]) {
+    const [a, ca] = STOPS[i - 1], [b, cb] = STOPS[i], k = (v - a) / (b - a);
+    return ca.map((c, j) => Math.round(c + (cb[j] - c) * k)); }
+  return STOPS[STOPS.length - 1][1];
+}
+let surfaceWanted = true, dotsWanted = true;
+let pts = [], bins = new Map();
+const BIN = 0.5;  // degrees
+function currentPoints() {
+  const atNow = cur === hours.length - 1, out = [];
+  if (atNow) { for (const p of liveStations) if (otherLayers[p.prov] && otherLayers[p.prov]._wanted !== false) out.push(p); }
+  else if (HISTORY && histWanted) { const h = Math.round(hours[cur] / HOUR);
+    for (const st of HISTORY.stations) { const i = st.h.indexOf(h); if (i >= 0) out.push({lat: st.lat, lon: st.lon, v: st.v[i], name: `${st.n}${st.c ? ', ' + st.c : ''}`, src: `${st.p} via OpenAQ`}); } }
+  if (station && enabled.get(station.publisher) !== false) { const r = stationByHour.get(hours[cur]);
+    if (r && r.pm25 != null) out.push({lat: r.lat, lon: r.lon, v: r.pm25, name: station.label, src: 'Citizen Sensor Network (5 km cell)'}); }
+  return out;
+}
+function indexPoints() {
+  pts = currentPoints(); bins = new Map();
+  for (const p of pts) { const k = Math.floor(p.lat / BIN) + ':' + Math.floor(p.lon / BIN); (bins.get(k) || bins.set(k, []).get(k)).push(p); }
+}
+function km(lat1, lon1, lat2, lon2) { const x = (lon2 - lon1) * 111.32 * Math.cos((lat1 + lat2) * Math.PI / 360), y = (lat2 - lat1) * 110.57; return Math.hypot(x, y); }
+function estimate(lat, lon) {
+  const span = Math.ceil(R_KM / 111 / BIN) + 1, bi = Math.floor(lat / BIN), bj = Math.floor(lon / BIN), near = [];
+  for (let di = -span; di <= span; di++) for (let dj = -span; dj <= span; dj++) {
+    const b = bins.get((bi + di) + ':' + (bj + dj)); if (!b) continue;
+    for (const p of b) { const d = km(lat, lon, p.lat, p.lon); if (d <= R_KM) near.push([d, p]); } }
+  if (!near.length) return null;
+  near.sort((a, b) => a[0] - b[0]); const use = near.slice(0, K_NEAR);
+  let ws = 0, wv = 0; for (const [d, p] of use) { const w = 1 / Math.pow(Math.max(d, 0.5), POWER); ws += w; wv += w * p.v; }
+  const est = wv / ws;
+  let wvar = 0; for (const [d, p] of use) { const w = 1 / Math.pow(Math.max(d, 0.5), POWER); wvar += w * (p.v - est) ** 2; }
+  const dNear = use[0][0];
+  // rough spread: disagreement between nearby stations, plus uncertainty growing with distance, plus sensor noise
+  const sigma = Math.sqrt(wvar / ws + (est * 0.15 * dNear / 25) ** 2 + 9);
+  return {est, lo: Math.max(0, est - 1.64 * sigma), hi: est + 1.64 * sigma, conf: Math.pow(Math.max(0, 1 - dNear / R_KM), 0.7), nearest: use[0][1], dNear, n: use.length};
+}
+const surfacePane = map.createPane('surface'); surfacePane.style.zIndex = 350; surfacePane.classList.add('surface-pane');
+const surfCanvas = document.createElement('canvas'); surfacePane.appendChild(surfCanvas);
+const small = document.createElement('canvas');
+function drawSurface() {
+  indexPoints();
+  const size = map.getSize(); surfCanvas.width = size.x; surfCanvas.height = size.y;
+  surfCanvas.style.width = size.x + 'px'; surfCanvas.style.height = size.y + 'px';
+  L.DomUtil.setPosition(surfCanvas, map.containerPointToLayerPoint([0, 0]));
+  const ctx = surfCanvas.getContext('2d'); ctx.clearRect(0, 0, size.x, size.y);
+  if (!surfaceWanted || !pts.length) return;
+  const w = Math.ceil(size.x / CELL_PX), h = Math.ceil(size.y / CELL_PX);
+  small.width = w; small.height = h; const sctx = small.getContext('2d'), img = sctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const ll = map.containerPointToLatLng([x * CELL_PX + CELL_PX / 2, y * CELL_PX + CELL_PX / 2]);
+    const e = estimate(ll.lat, ll.lng); if (!e) continue;
+    const [r, g, b] = rampRGB(e.est), o = (y * w + x) * 4;
+    img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = Math.round(255 * 0.62 * e.conf);
+  }
+  sctx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, 0, 0, w * CELL_PX, h * CELL_PX);
+}
+map.on('zoomstart', () => { surfCanvas.style.visibility = 'hidden'; });
+map.on('moveend zoomend resize', () => { surfCanvas.style.visibility = 'visible'; drawSurface(); });
+map.on('mousemove', e => {
+  if (!surfaceWanted || !pts.length) return;
+  const r = estimate(e.latlng.lat, e.latlng.lng);
+  if (!r) { hideTip(); return; }
+  showTip(e.originalEvent, [`≈ ${r.est.toFixed(0)} µg/m³`, `rough 90% range ${r.lo.toFixed(0)}–${r.hi.toFixed(0)} · ${band(r.est)[2]}`,
+    `estimated from ${r.n} station${r.n > 1 ? 's' : ''} within ${R_KM} km`,
+    `nearest: ${r.nearest.name} (${r.nearest.v} µg/m³), ${r.dNear.toFixed(0)} km · click to go there`]);
+});
+map.on('mouseout', hideTip);
+map.on('click', e => {
+  const r = estimate(e.latlng.lat, e.latlng.lng); if (!r) return;
+  const p = r.nearest; map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 11), {duration: 0.8});
+  map.once('moveend', () => { const div = document.createElement('div'); const b = document.createElement('b'); b.textContent = `${p.v} µg/m³`;
+    div.append(b, document.createElement('br'), `${p.name}`, document.createElement('br'), `${p.src} · ${band(p.v)[2]} · measured`);
+    L.popup({closeButton: true}).setLatLng([p.lat, p.lon]).setContent(div).openOn(map); });
+});
+(function layerToggles() {
+  const box = document.getElementById('layerToggles');
+  for (const [label, get, set] of [['Smooth surface (estimate)', () => surfaceWanted, v => { surfaceWanted = v; }],
+                                   ['Station dots', () => dotsWanted, v => { dotsWanted = v; }]]) {
+    const row = document.createElement('label'); row.className = 'row';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = get();
+    cb.onchange = () => { set(cb.checked); renderMap(); };
+    const t = document.createElement('span'); t.textContent = label; row.append(cb, t); box.appendChild(row);
+  }
+})();
 
 /* ---------- timeline chart ---------- */
 const svgT = document.getElementById('timeline');
@@ -526,19 +628,17 @@ document.addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' && 
     b.setAttribute('aria-pressed', p === profile); b.onclick = () => { box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
       profile = p; renderIds(); renderAll(); }; box.appendChild(b); }
 })();
-document.getElementById('togglePanel').onclick = () => { document.getElementById('panel').classList.toggle('collapsed'); setTimeout(() => map.invalidateSize(), 200); };
 document.getElementById('toggleDrawer').onclick = () => { const d = document.getElementById('drawer'); d.classList.toggle('collapsed');
   document.getElementById('toggleDrawer').textContent = d.classList.contains('collapsed') ? '▴' : '▾'; setTimeout(() => { map.invalidateSize(); redrawCharts(); }, 200); };
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-pressed', x === b));
   for (const t of ['timeline', 'patterns']) document.getElementById('tab-' + t).hidden = b.dataset.tab !== t;
-  document.getElementById('drawerNote').textContent = {timeline: 'Fixed sensor, hourly PM2.5 · drag on the chart to scrub',
-    patterns: 'Fixed sensor, hours in the selected range'}[b.dataset.tab];
   if (document.getElementById('drawer').classList.contains('collapsed')) document.getElementById('toggleDrawer').click(); else redrawCharts(); });
 
 function redrawCharts() { if (!document.getElementById('tab-timeline').hidden) drawTimeline(); else if (!document.getElementById('tab-patterns').hidden) { drawHeat(); drawDiurnal(); } }
 function renderAll() { renderMap(); if (!document.getElementById('tab-timeline').hidden) drawTimeline(); }
 new ResizeObserver(() => redrawCharts()).observe(document.getElementById('drawer'));
+new ResizeObserver(() => { map.invalidateSize(); drawSurface(); }).observe(document.getElementById('map'));
 
 (function drawSchema() {
   const sc = DATA.schema; if (!sc) return; document.getElementById('schemaId').textContent = sc.id;
