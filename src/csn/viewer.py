@@ -6,7 +6,7 @@ each record drawn as its grid cell, coloured by India's NAQI PM2.5 bands, a
 time slider with playback, an hourly timeline, and daily/weekly patterns for
 the fixed station. Only bundles that verify are drawn; failures are listed.
 
-    python -m csn.viewer <bundles dir> <out.html> [third-party snapshot.json]
+    python -m csn.viewer <bundles dir> <out.html> [third-party snapshot.json | -] [history.json]
 """
 
 from __future__ import annotations
@@ -55,8 +55,10 @@ def collect(root: Path) -> dict:
 PAGE = Path(__file__).with_name("viewer_page.html").read_text(encoding="utf-8")
 
 
-def build(root: Path, out: Path, others: Path | None = None) -> dict:
-    """``others``: optional third-party snapshot (mugilu index.json) embedded as a fallback."""
+def build(root: Path, out: Path, others: Path | None = None, history: Path | None = None) -> dict:
+    """``others``: optional third-party snapshot (mugilu index.json) embedded as a fallback.
+    ``history``: optional hourly third-party history (OpenAQ export) for playback. Private
+    builds only until each provider's redistribution terms are checked."""
     data = collect(root)
     payload = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
     other = "null"
@@ -66,16 +68,34 @@ def build(root: Path, out: Path, others: Path | None = None) -> dict:
         slim = {"generated_at": snap.get("generated_at"),
                 "stations": [{k: st.get(k) for k in keep} for st in snap.get("stations", [])]}
         other = json.dumps(slim, separators=(",", ":")).replace("</", "<\\/")
-    Path(out).write_text(PAGE.replace("__DATA__", payload).replace("__OTHERS__", other), encoding="utf-8")
+    hist = "null"
+    if history and Path(history).exists():
+        from datetime import datetime
+        h = json.loads(Path(history).read_text("utf-8"))
+        def hour(iso):
+            return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() // 3600)
+        stations = []
+        for st in h.get("stations", []):
+            if st.get("lat") is None or st.get("lon") is None or not st.get("series"):
+                continue
+            pts = sorted((hour(t), round(float(val), 1)) for t, val in st["series"] if t and val is not None and 0 <= float(val) < 2000)
+            if pts:
+                stations.append({"n": st.get("name") or "", "c": st.get("locality") or "", "p": st.get("provider") or "",
+                                 "lat": st["lat"], "lon": st["lon"], "h": [p[0] for p in pts], "v": [p[1] for p in pts]})
+        hist = json.dumps({"source": h.get("source"), "since": h.get("since"), "stations": stations},
+                          separators=(",", ":")).replace("</", "<\\/")
+    Path(out).write_text(PAGE.replace("__DATA__", payload).replace("__OTHERS__", other).replace("__HISTORY__", hist),
+                         encoding="utf-8")
     return data
 
 
 def main(argv=None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
-    if len(argv) not in (2, 3):
+    if len(argv) not in (2, 3, 4):
         print(__doc__)
         return 2
-    data = build(Path(argv[0]), Path(argv[1]), Path(argv[2]) if len(argv) == 3 else None)
+    data = build(Path(argv[0]), Path(argv[1]), Path(argv[2]) if len(argv) >= 3 and argv[2] != "-" else None,
+                 Path(argv[3]) if len(argv) == 4 else None)
     print(f"verified identities: {len(data['identities'])}, rejected: {len(data['failures'])}")
     for f in data["failures"]:
         print("  REJECTED", f["label"], f["errors"][:3])

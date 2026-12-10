@@ -112,6 +112,7 @@
     <div id="fails"></div>
     <h2>Other networks <span class="muted small">(third-party)</span></h2>
     <div id="others" class="small muted">loading…</div>
+    <div id="historyBox"></div>
     <p class="note">Grid cells, never exact positions · every record signature-checked · ⚙ for details.</p>
   </aside>
   <div id="map"></div>
@@ -165,6 +166,7 @@
 "use strict";
 const DATA = __DATA__;
 const OTHERS = __OTHERS__;
+const HISTORY = __HISTORY__;
 const HOUR = 3600e3, IST = 5.5 * HOUR;
 const BANDS = [[30,'#55a84f','Good','≤30'],[60,'#a3c853','Satisfactory','31–60'],[90,'#fff833','Moderate','61–90'],
                [120,'#f29c33','Poor','91–120'],[250,'#e93f33','Very poor','121–250'],[Infinity,'#af2d24','Severe','>250']];
@@ -265,6 +267,7 @@ function renderMap() {
   }
   const atNow = cur === hours.length - 1;
   Object.values(otherLayers).forEach(g => { if (atNow && g._wanted !== false) g.addTo(map); else map.removeLayer(g); });
+  renderHistory(atNow);
   document.getElementById('tlabel').textContent = fmt(t);
   document.getElementById('slider').value = cur;
 }
@@ -325,6 +328,34 @@ function drawOthers(snap, live) {
     row.append(cb, key, t); box.appendChild(row);
   });
   renderMap();
+}
+
+/* ---------- third-party history (playback) ---------- */
+const histGroup = L.layerGroup(); let histWanted = true; const histMarkers = [];
+if (HISTORY && HISTORY.stations.length) {
+  for (const st of HISTORY.stations) {
+    const idx = new Map(st.h.map((h, i) => [h, st.v[i]]));
+    const m = L.circleMarker([st.lat, st.lon], {radius: 4.5, weight: 1, color: dark ? '#191919' : '#ffffff', fillOpacity: 0, opacity: 0});
+    m.on('mousemove', e => { const v = idx.get(Math.round(hours[cur] / HOUR)); showTip(e.originalEvent,
+      [v != null ? `${v} µg/m³` : 'No reading this hour', `${st.n}${st.c ? ', ' + st.c : ''}`, `${st.p} · via OpenAQ`, fmt(hours[cur])]); })
+     .on('mouseout', hideTip).addTo(histGroup);
+    histMarkers.push([m, idx]);
+  }
+  const box = document.getElementById('historyBox');
+  const row = document.createElement('label'); row.className = 'row';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.onchange = () => { histWanted = cb.checked; renderMap(); };
+  const key = document.createElement('span'); key.className = 'key'; key.style.borderRadius = '50%'; key.style.borderColor = 'var(--text-secondary)';
+  const t = document.createElement('span'); const n = document.createElement('div'); n.style.fontWeight = '600'; n.textContent = 'History via OpenAQ';
+  const m2 = document.createElement('div'); m2.className = 'small muted'; m2.textContent = `${HISTORY.stations.length} stations, hourly, shown when not at “Now”`;
+  t.append(n, m2); row.append(cb, key, t); box.appendChild(row);
+}
+function renderHistory(atNow) {
+  if (!histMarkers.length) return;
+  if (atNow || !histWanted) { map.removeLayer(histGroup); return; }
+  histGroup.addTo(map);
+  const h = Math.round(hours[cur] / HOUR);
+  for (const [m, idx] of histMarkers) { const v = idx.get(h);
+    m.setStyle(v == null ? {fillOpacity: 0, opacity: 0} : {fillColor: colour(v), fillOpacity: .9, opacity: 1}); }
 }
 
 /* ---------- timeline chart ---------- */
@@ -522,6 +553,7 @@ document.getElementById('closeSettings').onclick = () => document.getElementById
 setWindow(); computePatterns();
 renderIds(); drawSummary(); renderAll();
 if (location.hash === '#patterns') document.querySelector('[data-tab="patterns"]').click();
+{ const m = location.hash.match(/^#ago=(\d+)$/); if (m) { cur = Math.max(winLo, hours.length - 1 - +m[1]); renderAll(); } }
 if (location.hash === '#settings') document.getElementById('settings').showModal();
 if (station && station.recs.length) map.setView([station.recs[0].lat, station.recs[0].lon], 7);
 if (OTHERS) drawOthers(OTHERS, false);
